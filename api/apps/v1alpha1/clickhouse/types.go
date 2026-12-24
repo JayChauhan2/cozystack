@@ -39,6 +39,12 @@ type ConfigSpec struct {
 	// ClickHouse major.minor version to deploy. Applies to both the ClickHouse server and ClickHouse Keeper images. Downgrading to an older major is unsafe (ClickHouse cannot read data written by a newer server and Keeper snapshots are not backward compatible) — only increase this value.
 	// +kubebuilder:default:="v24.9"
 	Version Version `json:"version"`
+	// Enable external access from outside the cluster. Publishes the TLS ports only, 8443 (HTTPS) and 9440 (native protocol), on a separate load balancer; the plaintext ports stay inside the cluster.
+	// +kubebuilder:default:=false
+	External bool `json:"external"`
+	// TLS configuration. When omitted, TLS follows the `external` flag.
+	// +kubebuilder:default:={}
+	Tls TLS `json:"tls,omitempty"`
 	// Size of Persistent Volume for logs.
 	// +kubebuilder:default:="2Gi"
 	LogStorageSize resource.Quantity `json:"logStorageSize"`
@@ -174,6 +180,11 @@ type S3CredentialsSecret struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +kubebuilder:validation:Pattern="^[-._a-zA-Z0-9]*$"
 	SecretAccessKeyKey string `json:"secretAccessKeyKey,omitempty"`
+}
+
+type TLS struct {
+	// Serve HTTPS on 8443 and the native protocol over TLS on 9440, next to the plaintext ports. When unset, follows `external`. Setting it to `false` together with `external: true` is refused. Turning it on or off restarts the pods.
+	Enabled *bool `json:"enabled,omitempty"`
 }
 
 type User struct {

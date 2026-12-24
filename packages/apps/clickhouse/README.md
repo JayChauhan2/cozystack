@@ -3,6 +3,33 @@
 ClickHouse is an open source high-performance and column-oriented SQL database management system (DBMS).
 It is used for online analytical processing (OLAP).
 
+## External access and TLS
+
+By default ClickHouse is reachable only inside the cluster, in plaintext, through the `chendpoint-clickhouse-<name>` Service on ports 8123 (HTTP) and 9000 (native protocol).
+
+`external: true` adds a load balancer Service, `clickhouse-<name>-external`, with two TLS ports: 8443 (HTTPS) and 9440 (native protocol). The plaintext ports are never published outside the cluster. TLS follows `external`; set `tls.enabled: true` to serve it inside the cluster only. `external: true` with `tls.enabled: false` is refused.
+
+The plaintext ports stay open inside the cluster with TLS on, so existing in-cluster clients keep working. Traffic between replicas, to ClickHouse Keeper, and Distributed queries stay in plaintext too.
+
+Switching TLS on or off restarts the ClickHouse pods, one replica of a shard at a time; with several shards, more than one shard can restart at once. A shard with a single replica is unavailable while its pod restarts.
+
+### External access and the legacy backup CronJob
+
+With `external: true` and `backup.schedule` set, the `backup` account accepts logins only from private address ranges, because the CronJob connects from another pod. On a cluster whose pod network is outside those ranges the login is refused, and the CronJob can finish without taking a snapshot. Use the BackupClass flow there: its sidecar connects from inside the pod.
+
+### Verifying the server certificate
+
+Each release has its own CA. A ClickHouse named `events` publishes the CA certificate as `clickhouse-events.tenant-ca`, which holds `ca.crt` and no private key. Tenants read it through `tenantsecrets`:
+
+```bash
+kubectl get tenantsecret clickhouse-events.tenant-ca --namespace <namespace> --output jsonpath='{.data.ca\.crt}' | base64 --decode > ca.crt
+curl --cacert ca.crt --user <user> 'https://clickhouse-events.<tenant host>:8443/?query=SELECT%201'
+```
+
+The server certificate covers the in-cluster Service names and, with `external: true`, `clickhouse-<name>.<tenant host>`. It does not cover the load balancer address, so connect by name. The external Service carries the external-dns hostname annotation, and a tenant that runs the External DNS application for this domain gets the record created. Otherwise point a record at the address of `clickhouse-<name>-external`, or map the name on the client.
+
+cert-manager renews the server certificate 30 days before it expires. ClickHouse loads the new one without a restart. The CA certificate is valid for five years and is renewed on the same key, so read `ca.crt` again within that time.
+
 ## Backup orchestration
 
 Two backup paths coexist on the chart; pick one per release.
@@ -119,6 +146,15 @@ chart-emitted CronJob renders only when `backup.schedule` is non-empty.
 | `size`             | Persistent Volume Claim size available for application data.                                                                                                                                                                                                                                 | `quantity` | `10Gi`     |
 | `storageClass`     | StorageClass used to store the data.                                                                                                                                                                                                                                                         | `string`   | `""`       |
 | `version`          | ClickHouse major.minor version to deploy. Applies to both the ClickHouse server and ClickHouse Keeper images. Downgrading to an older major is unsafe (ClickHouse cannot read data written by a newer server and Keeper snapshots are not backward compatible) — only increase this value. | `string`   | `v24.9`    |
+| `external`         | Enable external access from outside the cluster. Publishes the TLS ports only, 8443 (HTTPS) and 9440 (native protocol), on a separate load balancer; the plaintext ports stay inside the cluster.                                                                                            | `bool`     | `false`    |
+
+
+### TLS parameters
+
+| Name          | Description                                                                                                                                                                                                                         | Type     | Value  |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------ |
+| `tls`         | TLS configuration. When omitted, TLS follows the `external` flag.                                                                                                                                                                   | `object` | `{}`   |
+| `tls.enabled` | Serve HTTPS on 8443 and the native protocol over TLS on 9440, next to the plaintext ports. When unset, follows `external`. Setting it to `false` together with `external: true` is refused. Turning it on or off restarts the pods. | `*bool`  | `null` |
 
 
 ### Application-specific parameters

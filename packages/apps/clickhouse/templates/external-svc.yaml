@@ -1,0 +1,26 @@
+{{- include "clickhouse.tls.guard" . }}
+{{- if .Values.external }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-external
+  labels:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  {{- with dig "host" "" (.Values._namespace | default dict) }}
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: {{ $.Release.Name }}.{{ . }}
+  {{- end }}
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    clickhouse.altinity.com/chi: {{ .Release.Name }}
+    clickhouse.altinity.com/ready: "yes"
+  ports:
+    - name: https
+      port: 8443
+      targetPort: 8443
+    - name: tcp-secure
+      port: 9440
+      targetPort: 9440
+{{- end }}
